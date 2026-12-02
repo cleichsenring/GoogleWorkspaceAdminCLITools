@@ -1,5 +1,12 @@
 import { getDb } from './db.js';
 
+// Drive returns sizes as strings. Keep a real 0 as 0 (empty file), unknown as null.
+function toInt(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function insertFileBatch(files, sessionId) {
   const db = getDb();
   const stmt = db.prepare(`
@@ -20,8 +27,8 @@ export function insertFileBatch(files, sessionId) {
     scanSessionId: sessionId,
     name: f.name,
     mimeType: f.mimeType,
-    size: Number(f.size) || null,
-    quotaBytesUsed: Number(f.quotaBytesUsed) || null,
+    size: toInt(f.size),
+    quotaBytesUsed: toInt(f.quotaBytesUsed),
     md5Checksum: f.md5Checksum || null,
     parentId: f.parents?.[0] || null,
     createdTime: f.createdTime || null,

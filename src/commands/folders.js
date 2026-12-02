@@ -203,6 +203,7 @@ async function reviewFolders(overlapResults, fpResults, driveId, sort = 'size') 
   const startTime = Date.now();
   let totalGroupsUpdated = 0;
   let totalFilesMarked = 0;
+  let totalNeedingReview = 0;
 
   for (let i = 0; i < reviewItems.length; i++) {
     const item = reviewItems[i];
@@ -244,17 +245,29 @@ async function reviewFolders(overlapResults, fpResults, driveId, sort = 'size') 
     const keepFolder = action === 'keep_a' ? item.folderA : item.folderB;
     const deleteFolder = action === 'keep_a' ? item.folderB : item.folderA;
 
+    if (keepFolder === deleteFolder) {
+      console.log(chalk.yellow('  Skipped: these are two different folders with the same path, so they cannot be told apart here. Review their files individually.'));
+      continue;
+    }
+
     const result = bulkMarkFolderDuplicates(keepFolder, deleteFolder);
     totalGroupsUpdated += result.groupsUpdated;
     totalFilesMarked += result.filesMarkedForDeletion;
+    totalNeedingReview += result.groupsNeedingReview;
 
     console.log(chalk.green(`  ✓ ${result.groupsUpdated} groups updated, ${result.filesMarkedForDeletion} files marked for deletion`));
+    if (result.groupsNeedingReview > 0) {
+      console.log(chalk.yellow(`    ${result.groupsNeedingReview} of those also have copies in other folders — left in the review queue.`));
+    }
   }
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
   console.log(chalk.green(`\nFolder review complete in ${elapsed}s`));
   console.log(`  ${totalGroupsUpdated} duplicate groups resolved`);
   console.log(`  ${totalFilesMarked} files marked for deletion`);
+  if (totalNeedingReview > 0) {
+    console.log(chalk.yellow(`  ${totalNeedingReview} groups still need individual review (copies exist in other folders)`));
+  }
 
   const finalStats = getStats();
   console.log(`  ${finalStats.reviewedGroups}/${finalStats.totalGroups} total groups reviewed`);

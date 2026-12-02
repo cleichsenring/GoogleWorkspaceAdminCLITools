@@ -76,7 +76,8 @@ export async function cleanCommand(options) {
     return;
   }
 
-  const dryRun = !!options.dryRun;
+  // --verify is always read-only, with or without --dry-run
+  const dryRun = !!options.dryRun || !!options.verify;
 
   // Confirmation (not needed for a verify-only dry run)
   if (!dryRun && !options.confirm) {

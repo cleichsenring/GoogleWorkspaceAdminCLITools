@@ -134,7 +134,9 @@ gws-tools analyze --drive-id <id> [options]
 
 Duplicates are detected in two ways:
 - **MD5 match** — identical content (binary files)
-- **Name + size match** — same filename and byte count, for Google Docs, Sheets, Slides, Forms and Drawings (no MD5 available)
+- **Name + size match** — same filename and byte count, for Google Docs, Sheets, Slides, Forms and Drawings (no MD5 available). These are *candidates only*: contents can't be verified, so they are never auto-marked and each group needs an explicit choice in `review`.
+
+Empty (0-byte) files are ignored — they all share one checksum and are not copies of each other.
 
 Folders and shortcuts are never grouped or deleted.
 
@@ -200,7 +202,7 @@ gws-tools clean --drive-id <id> [options]
 | `--drive-id <id>` | Shared Drive ID | `GWS_DRIVE_ID` env |
 | `--mode <mode>` | `trash` (recoverable) or `permanent` | `trash` |
 | `--dry-run` | Show what would be deleted without making changes (offline) | — |
-| `--verify` | With `--dry-run`: run every live check against Drive (read-only) | — |
+| `--verify` | Run every live check against Drive without changing anything (always read-only) | — |
 | `--include-unreviewed` | Also act on groups not yet reviewed | — |
 | `--confirm` | Skip the confirmation prompt | — |
 
@@ -209,9 +211,10 @@ gws-tools clean --drive-id <id> [options]
 - Before deleting, every file is re-fetched from Drive. A group is skipped unless a keep copy still exists, is not trashed, is in the same Shared Drive, and still matches. Each duplicate must still match the group and, for Google-native files, be unmodified since the scan.
 - Folders and shortcuts are never deleted.
 - Successful deletions are recorded, so re-running `clean` skips them. Skips and failures are written to the log with a reason.
-- Starting a new scan clears previous analysis and review decisions.
+- Completing a new scan clears previous analysis and review decisions (a failed or interrupted scan leaves them intact).
+- Folder review (`folders --review`) only applies to MD5 groups, and only marks a group reviewed when all its copies are in the two folders compared. Groups with copies elsewhere stay in the `review` queue.
 
-> **Recommendation:** Run `clean --dry-run --verify` first. Use `--mode trash` (the default) — Shared Drive trash is recoverable for 30 days.
+> **Recommendation:** Run `clean --verify` first. Use `--mode trash` (the default) — Shared Drive trash is recoverable for 30 days.
 
 ### `resolve-paths`
 

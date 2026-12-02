@@ -89,15 +89,18 @@ export async function reviewCommand(options) {
 
     // Prompt for action
     const keepFile = members.find(m => m.action === 'keep');
-    const keepIndex = keepFile ? members.indexOf(keepFile) + 1 : 1;
+    const keepIndex = keepFile ? members.indexOf(keepFile) + 1 : null;
+    if (group.match_type !== 'md5') {
+      console.log(chalk.yellow('  Name+size match only — contents are NOT verified identical. Open the files before choosing.\n'));
+    }
 
     let action;
     try {
       action = await select({
         message: 'Action:',
         choices: [
-          { value: 'accept', name: `Accept recommendation (keep #${keepIndex}, delete others)` },
-          { value: 'choose', name: 'Keep a different file...' },
+          ...(keepIndex ? [{ value: 'accept', name: `Accept recommendation (keep #${keepIndex}, delete others)` }] : []),
+          { value: 'choose', name: keepIndex ? 'Keep a different file...' : 'Choose the one file to keep (delete others)...' },
           { value: 'skip', name: 'Keep all (skip this group)' },
           { value: 'open', name: 'Open files in browser' },
           { value: 'quit', name: 'Quit (progress is saved)' },

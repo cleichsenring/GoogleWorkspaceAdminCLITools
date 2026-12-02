@@ -66,7 +66,7 @@ program
   .option('--drive-id <id>', 'Shared Drive ID')
   .option('--mode <mode>', 'Deletion mode: trash|permanent', 'trash')
   .option('--dry-run', 'Show what would be deleted without executing')
-  .option('--verify', 'With --dry-run: check every file against live Drive data (read-only)')
+  .option('--verify', 'Check every file against live Drive data without changing anything (implies --dry-run)')
   .option('--include-unreviewed', 'Also act on groups that have not been reviewed')
   .option('--confirm', 'Skip confirmation prompt')
   .action(cleanCommand);

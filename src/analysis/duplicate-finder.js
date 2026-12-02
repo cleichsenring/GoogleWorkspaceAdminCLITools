@@ -18,13 +18,17 @@ export function findDuplicates(sessionId, options = {}) {
   let totalDuplicateFiles = 0;
 
   // Phase 1: MD5-based duplicates (binary files only; folders/shortcuts never carry an md5,
-  // but exclude them explicitly so they can never enter a group)
+  // but exclude them explicitly so they can never enter a group).
+  // Empty files are excluded (size > 0): every 0-byte file shares one md5, so unrelated
+  // failed uploads/placeholders would all look like copies of each other. Older scans
+  // stored 0 bytes as NULL, which size > 0 also excludes.
   logger.info('Phase 1: Finding MD5-based duplicates...');
   const md5Groups = db.prepare(`
     SELECT md5_checksum, COUNT(*) as cnt, SUM(size) as total_size
     FROM files
     WHERE md5_checksum IS NOT NULL
       AND mime_type NOT IN (?, ?)
+      AND size > 0
       AND trashed = 0
       AND scan_session_id = ?
       AND (size >= ? OR ? = 0)
@@ -40,6 +44,7 @@ export function findDuplicates(sessionId, options = {}) {
     FROM files
     WHERE md5_checksum = ? AND scan_session_id = ? AND trashed = 0
       AND mime_type NOT IN (?, ?)
+      AND size > 0
       AND (size >= ? OR ? = 0)
     ORDER BY created_time ASC
   `);
@@ -60,6 +65,9 @@ export function findDuplicates(sessionId, options = {}) {
   // Phase 2: Name+Size for Google-native content files (Docs, Sheets, Slides, Forms, Drawings).
   // Folders, shortcuts and other size-less native types are excluded: grouping them by name
   // alone would mark whole folder trees for deletion.
+  // These are candidates only: name + size cannot prove two Docs have the same content
+  // (every near-empty Doc reports the same size), so members are always left 'pending'
+  // and need an explicit per-group decision in review.
   if (includeNative) {
     logger.info('Phase 2: Finding name+size duplicates for Google native files...');
     const nameSizeGroups = db.prepare(`
@@ -92,8 +100,7 @@ export function findDuplicates(sessionId, options = {}) {
       const files = nameSizeMembersStmt.all(group.name, group.size, ...COMPARABLE_NATIVE_MIMES, sessionId);
 
       const matchKey = `${group.name}|${group.size}`;
-      const keepFileId = applyStrategy(strategy, files);
-      insertGroup('name_size', matchKey, files.map(f => f.id), keepFileId, group.total_size);
+      insertGroup('name_size', matchKey, files.map(f => f.id), null, group.total_size);
       totalGroups++;
       totalDuplicateFiles += files.length;
       if (onProgress) onProgress({ phase: 'name_size', current: i + 1, total: nameSizeGroups.length });

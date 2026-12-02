@@ -84,25 +84,45 @@ export function markGroupReviewed(groupId) {
 /**
  * Bulk-mark duplicate groups shared between two folders.
  * Files in keepFolder get action='keep', files in deleteFolder get action='delete'.
- * Groups that span both folders are marked as reviewed.
- * Returns { groupsUpdated, filesMarkedForDeletion }.
+ *
+ * Only MD5 (content-verified) groups are touched; name+size groups always need an
+ * individual decision. A group is marked reviewed only when every copy lives in one of
+ * the two folders. If it also has copies elsewhere, the keep/delete choice is recorded
+ * but the group stays in the review queue, so nothing is deleted from a folder the
+ * reviewer never looked at.
+ *
+ * Returns { groupsUpdated, filesMarkedForDeletion, groupsNeedingReview }.
  */
 export function bulkMarkFolderDuplicates(keepFolder, deleteFolder) {
   const db = getDb();
+  const nothing = { groupsUpdated: 0, filesMarkedForDeletion: 0, groupsNeedingReview: 0 };
 
-  // Find all duplicate groups with members in both folders
+  // Two different folders can share the same path text (same-named siblings). They can't be
+  // told apart here, and "keep" + "delete" on the same path would mark every copy for deletion.
+  if (!keepFolder || !deleteFolder || keepFolder === deleteFolder) return nothing;
+
+  // Find all MD5 duplicate groups with members in both folders
   const sharedGroups = db.prepare(`
     SELECT DISTINCT dm1.group_id
     FROM duplicate_members dm1
+    JOIN duplicate_groups dg ON dg.id = dm1.group_id
     JOIN files f1 ON dm1.file_id = f1.id
     JOIN duplicate_members dm2 ON dm2.group_id = dm1.group_id
     JOIN files f2 ON dm2.file_id = f2.id
     WHERE f1.full_path = ? AND f2.full_path = ?
       AND dm1.file_id != dm2.file_id
+      AND dg.match_type = 'md5'
   `).all(keepFolder, deleteFolder);
 
   const groupIds = sharedGroups.map(g => g.group_id);
-  if (groupIds.length === 0) return { groupsUpdated: 0, filesMarkedForDeletion: 0 };
+  if (groupIds.length === 0) return nothing;
+
+  const copiesElsewhere = db.prepare(`
+    SELECT COUNT(*) as count
+    FROM duplicate_members dm
+    JOIN files f ON f.id = dm.file_id
+    WHERE dm.group_id = ? AND (f.full_path IS NULL OR f.full_path NOT IN (?, ?))
+  `);
 
   const updateKeep = db.prepare(`
     UPDATE duplicate_members SET action = 'keep', action_reason = 'folder-review'
@@ -117,19 +137,24 @@ export function bulkMarkFolderDuplicates(keepFolder, deleteFolder) {
   const markReviewed = db.prepare('UPDATE duplicate_groups SET reviewed = 1 WHERE id = ?');
 
   let filesMarkedForDeletion = 0;
+  let groupsNeedingReview = 0;
 
   const bulkUpdate = db.transaction(() => {
     for (const groupId of groupIds) {
       updateKeep.run(groupId, keepFolder);
       const result = updateDelete.run(groupId, deleteFolder);
       filesMarkedForDeletion += result.changes;
-      markReviewed.run(groupId);
+      if (copiesElsewhere.get(groupId, keepFolder, deleteFolder).count === 0) {
+        markReviewed.run(groupId);
+      } else {
+        groupsNeedingReview++;
+      }
     }
   });
 
   bulkUpdate();
 
-  return { groupsUpdated: groupIds.length, filesMarkedForDeletion };
+  return { groupsUpdated: groupIds.length, filesMarkedForDeletion, groupsNeedingReview };
 }
 
 /**

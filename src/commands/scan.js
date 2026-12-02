@@ -51,10 +51,7 @@ export async function scanCommand(options) {
     }
 
     sessionId = createSession(driveId);
-    // Old keep/delete decisions refer to the previous snapshot; never let them carry over.
-    clearGroups();
     console.log(chalk.green(`Starting new scan session ${sessionId} for drive ${driveId}`));
-    console.log(chalk.dim('Previous duplicate analysis and review decisions cleared.'));
   }
 
   // Handle Ctrl+C gracefully
@@ -91,6 +88,10 @@ export async function scanCommand(options) {
   }
 
   completeSession(sessionId);
+  // Keep/delete decisions refer to the previous snapshot; drop them now that a new one exists.
+  // Done on completion (not at start) so a failed or interrupted scan doesn't wipe review work.
+  clearGroups();
+  console.log(chalk.dim('\nPrevious duplicate analysis and review decisions cleared — run "analyze" again.'));
   process.removeListener('SIGINT', handleInterrupt);
   process.removeListener('SIGTERM', handleInterrupt);
 
