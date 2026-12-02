@@ -2,6 +2,9 @@ import { getDb } from '../storage/db.js';
 import { clearGroups, insertGroup } from '../storage/duplicate-repo.js';
 import { getLogger } from '../utils/logger.js';
 import { applyStrategy } from './keep-strategy.js';
+import { COMPARABLE_NATIVE_MIMES, FOLDER_MIME, SHORTCUT_MIME } from '../drive/mime-types.js';
+
+const NATIVE_PLACEHOLDERS = COMPARABLE_NATIVE_MIMES.map(() => '?').join(', ');
 
 export function findDuplicates(sessionId, options = {}) {
   const db = getDb();
@@ -14,30 +17,36 @@ export function findDuplicates(sessionId, options = {}) {
   let totalGroups = 0;
   let totalDuplicateFiles = 0;
 
-  // Phase 1: MD5-based duplicates
+  // Phase 1: MD5-based duplicates (binary files only; folders/shortcuts never carry an md5,
+  // but exclude them explicitly so they can never enter a group)
   logger.info('Phase 1: Finding MD5-based duplicates...');
   const md5Groups = db.prepare(`
     SELECT md5_checksum, COUNT(*) as cnt, SUM(size) as total_size
     FROM files
     WHERE md5_checksum IS NOT NULL
+      AND mime_type NOT IN (?, ?)
       AND trashed = 0
       AND scan_session_id = ?
       AND (size >= ? OR ? = 0)
     GROUP BY md5_checksum
     HAVING COUNT(*) > 1
     ORDER BY SUM(size) DESC
-  `).all(sessionId, minSize, minSize);
+  `).all(FOLDER_MIME, SHORTCUT_MIME, sessionId, minSize, minSize);
 
   if (onProgress) onProgress({ phase: 'md5', current: 0, total: md5Groups.length });
 
+  const md5MembersStmt = db.prepare(`
+    SELECT id, name, size, created_time, modified_time, full_path
+    FROM files
+    WHERE md5_checksum = ? AND scan_session_id = ? AND trashed = 0
+      AND mime_type NOT IN (?, ?)
+      AND (size >= ? OR ? = 0)
+    ORDER BY created_time ASC
+  `);
+
   for (let i = 0; i < md5Groups.length; i++) {
     const group = md5Groups[i];
-    const files = db.prepare(`
-      SELECT id, name, size, created_time, modified_time, full_path
-      FROM files
-      WHERE md5_checksum = ? AND scan_session_id = ? AND trashed = 0
-      ORDER BY created_time ASC
-    `).all(group.md5_checksum, sessionId);
+    const files = md5MembersStmt.all(group.md5_checksum, sessionId, FOLDER_MIME, SHORTCUT_MIME, minSize, minSize);
 
     const keepFileId = applyStrategy(strategy, files);
     insertGroup('md5', group.md5_checksum, files.map(f => f.id), keepFileId, group.total_size);
@@ -48,37 +57,43 @@ export function findDuplicates(sessionId, options = {}) {
 
   logger.info(`MD5 phase: ${md5Groups.length} duplicate groups found`);
 
-  // Phase 2: Name+Size for Google native files
+  // Phase 2: Name+Size for Google-native content files (Docs, Sheets, Slides, Forms, Drawings).
+  // Folders, shortcuts and other size-less native types are excluded: grouping them by name
+  // alone would mark whole folder trees for deletion.
   if (includeNative) {
     logger.info('Phase 2: Finding name+size duplicates for Google native files...');
     const nameSizeGroups = db.prepare(`
-      SELECT name, size, COUNT(*) as cnt
+      SELECT name, size, COUNT(*) as cnt, SUM(size) as total_size
       FROM files
-      WHERE is_google_native = 1
+      WHERE mime_type IN (${NATIVE_PLACEHOLDERS})
         AND md5_checksum IS NULL
+        AND size IS NOT NULL
         AND trashed = 0
         AND scan_session_id = ?
       GROUP BY name, size
       HAVING COUNT(*) > 1
       ORDER BY COUNT(*) DESC
-    `).all(sessionId);
+    `).all(...COMPARABLE_NATIVE_MIMES, sessionId);
 
     if (onProgress) onProgress({ phase: 'name_size', current: 0, total: nameSizeGroups.length });
 
+    const nameSizeMembersStmt = db.prepare(`
+      SELECT id, name, size, created_time, modified_time, full_path
+      FROM files
+      WHERE name = ? AND size = ?
+        AND mime_type IN (${NATIVE_PLACEHOLDERS})
+        AND md5_checksum IS NULL
+        AND scan_session_id = ? AND trashed = 0
+      ORDER BY created_time ASC
+    `);
+
     for (let i = 0; i < nameSizeGroups.length; i++) {
       const group = nameSizeGroups[i];
-      const files = db.prepare(`
-        SELECT id, name, size, created_time, modified_time, full_path
-        FROM files
-        WHERE name = ? AND (size = ? OR (size IS NULL AND ? IS NULL))
-          AND is_google_native = 1
-          AND scan_session_id = ? AND trashed = 0
-        ORDER BY created_time ASC
-      `).all(group.name, group.size, group.size, sessionId);
+      const files = nameSizeMembersStmt.all(group.name, group.size, ...COMPARABLE_NATIVE_MIMES, sessionId);
 
-      const matchKey = `${group.name}|${group.size || 0}`;
+      const matchKey = `${group.name}|${group.size}`;
       const keepFileId = applyStrategy(strategy, files);
-      insertGroup('name_size', matchKey, files.map(f => f.id), keepFileId, 0);
+      insertGroup('name_size', matchKey, files.map(f => f.id), keepFileId, group.total_size);
       totalGroups++;
       totalDuplicateFiles += files.length;
       if (onProgress) onProgress({ phase: 'name_size', current: i + 1, total: nameSizeGroups.length });

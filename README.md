@@ -6,7 +6,7 @@ Scans a Shared Drive via the Google Drive API, stores file metadata locally in S
 
 ## Requirements
 
-- **Node.js** >= 20
+- **Node.js** >= 24 (see `.nvmrc`)
 - A **Google Cloud project** with the Drive API enabled
 - An **OAuth 2.0 Desktop client** credential (`credentials.json`)
 - Google Workspace **admin** or **manager** access to the target Shared Drive
@@ -130,11 +130,13 @@ gws-tools analyze --drive-id <id> [options]
 | `oldest-created` | Keep the file created earliest |
 | `newest-modified` | Keep the file most recently modified |
 | `shallowest-path` | Keep the file with the fewest folder levels |
-| `manual` | Leave all copies as pending for manual review |
+| `manual` | Leave all copies as pending (nothing is marked for deletion) |
 
 Duplicates are detected in two ways:
 - **MD5 match** — identical content (binary files)
-- **Name + size match** — same filename and byte count (Google-native files without MD5)
+- **Name + size match** — same filename and byte count, for Google Docs, Sheets, Slides, Forms and Drawings (no MD5 available)
+
+Folders and shortcuts are never grouped or deleted.
 
 ### `report`
 
@@ -197,11 +199,19 @@ gws-tools clean --drive-id <id> [options]
 |---|---|---|
 | `--drive-id <id>` | Shared Drive ID | `GWS_DRIVE_ID` env |
 | `--mode <mode>` | `trash` (recoverable) or `permanent` | `trash` |
-| `--dry-run` | Show what would be deleted without making changes | — |
-| `--batch-size <n>` | Parallel deletions per batch | `50` |
+| `--dry-run` | Show what would be deleted without making changes (offline) | — |
+| `--verify` | With `--dry-run`: run every live check against Drive (read-only) | — |
+| `--include-unreviewed` | Also act on groups not yet reviewed | — |
 | `--confirm` | Skip the confirmation prompt | — |
 
-> **Recommendation:** Always run with `--dry-run` first and review the output before deleting. Use `--mode trash` (the default) so files are recoverable from Trash.
+**Safety behavior:**
+- Only **reviewed** groups are cleaned by default. `analyze` alone never leads to deletions.
+- Before deleting, every file is re-fetched from Drive. A group is skipped unless a keep copy still exists, is not trashed, is in the same Shared Drive, and still matches. Each duplicate must still match the group and, for Google-native files, be unmodified since the scan.
+- Folders and shortcuts are never deleted.
+- Successful deletions are recorded, so re-running `clean` skips them. Skips and failures are written to the log with a reason.
+- Starting a new scan clears previous analysis and review decisions.
+
+> **Recommendation:** Run `clean --dry-run --verify` first. Use `--mode trash` (the default) — Shared Drive trash is recoverable for 30 days.
 
 ### `resolve-paths`
 

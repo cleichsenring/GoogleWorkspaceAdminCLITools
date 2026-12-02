@@ -15,7 +15,7 @@
   ],
   "type": "module",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=24.0.0"
   },
   "bin": {
     "gws-tools": "src/index.js"
@@ -28,7 +28,7 @@
   "dependencies": {
     "@google-cloud/local-auth": "^3.0.0",
     "@inquirer/prompts": "^7.0.0",
-    "better-sqlite3": "^11.0.0",
+    "better-sqlite3": "^13.2.0",
     "chalk": "^5.0.0",
     "cli-progress": "^3.12.0",
     "commander": "^12.0.0",

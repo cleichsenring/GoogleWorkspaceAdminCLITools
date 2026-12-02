@@ -25,11 +25,12 @@ export function insertGroup(matchType, matchKey, fileIds, keepFileId, totalSize)
     VALUES (?, ?, ?, ?)
   `);
 
+  // No keep file (e.g. 'manual' strategy) -> leave every member pending.
+  // Never mark a whole group for deletion.
   const insertMembers = db.transaction((ids) => {
     for (const fileId of ids) {
-      const action = fileId === keepFileId ? 'keep' : 'delete';
-      const reason = fileId === keepFileId ? 'strategy' : 'strategy';
-      stmt.run(groupId, fileId, action, reason);
+      const action = !keepFileId ? 'pending' : fileId === keepFileId ? 'keep' : 'delete';
+      stmt.run(groupId, fileId, action, 'strategy');
     }
   });
 
@@ -131,14 +132,61 @@ export function bulkMarkFolderDuplicates(keepFolder, deleteFolder) {
   return { groupsUpdated: groupIds.length, filesMarkedForDeletion };
 }
 
-export function getApprovedDeletions() {
+/**
+ * Build the clean plan: groups with pending deletions, restricted to files from the given
+ * scan session. Unreviewed groups are excluded unless includeUnreviewed is set.
+ * Returns { plan: [{ group, keeps, deletes }], excludedUnreviewed: { groups, files } }.
+ */
+export function getCleanPlan(sessionId, { includeUnreviewed = false } = {}) {
   const db = getDb();
-  return db.prepare(`
-    SELECT dm.*, f.name as file_name, f.full_path, f.size, f.web_view_link
+
+  const rows = db.prepare(`
+    SELECT dm.id, dm.group_id, dm.file_id, dm.action, dm.action_reason,
+           f.name as file_name, f.full_path, f.size, f.mime_type, f.md5_checksum,
+           f.modified_time, f.web_view_link,
+           dg.match_type, dg.match_key, dg.reviewed
     FROM duplicate_members dm
-    JOIN files f ON dm.file_id = f.id
-    WHERE dm.action = 'delete'
-  `).all();
+    JOIN duplicate_groups dg ON dg.id = dm.group_id
+    JOIN files f ON f.id = dm.file_id
+    WHERE f.scan_session_id = ?
+      AND dm.action IN ('keep', 'delete')
+      AND dm.group_id IN (SELECT group_id FROM duplicate_members WHERE action = 'delete')
+    ORDER BY dm.group_id
+  `).all(sessionId);
+
+  const byGroup = new Map();
+  for (const r of rows) {
+    if (!byGroup.has(r.group_id)) {
+      byGroup.set(r.group_id, {
+        group: { id: r.group_id, match_type: r.match_type, match_key: r.match_key, reviewed: r.reviewed },
+        keeps: [],
+        deletes: [],
+      });
+    }
+    const entry = byGroup.get(r.group_id);
+    (r.action === 'keep' ? entry.keeps : entry.deletes).push(r);
+  }
+
+  const plan = [];
+  const excludedUnreviewed = { groups: 0, files: 0 };
+  for (const entry of byGroup.values()) {
+    if (entry.deletes.length === 0) continue;
+    if (!entry.group.reviewed && !includeUnreviewed) {
+      excludedUnreviewed.groups++;
+      excludedUnreviewed.files += entry.deletes.length;
+      continue;
+    }
+    plan.push(entry);
+  }
+
+  return { plan, excludedUnreviewed };
+}
+
+/** Record that a member was actually removed so re-runs of clean skip it. */
+export function markMemberDone(memberId, action, reason) {
+  const db = getDb();
+  db.prepare('UPDATE duplicate_members SET action = ?, action_reason = ? WHERE id = ?')
+    .run(action, reason, memberId);
 }
 
 export function getStats() {

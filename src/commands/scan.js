@@ -5,6 +5,7 @@ import { createProgressBar, formatBytes } from '../utils/progress.js';
 import { getDb } from '../storage/db.js';
 import { insertFileBatch, getFileCount, getDistinctParentIds, updateFilePathsBatch } from '../storage/file-repo.js';
 import { createSession, updateProgress, completeSession, interruptSession, getLatestSession, getInterruptedSession } from '../storage/scan-state-repo.js';
+import { clearGroups } from '../storage/duplicate-repo.js';
 import { scanDrive } from '../drive/scanner.js';
 import { resolveAllPaths, buildFullPath } from '../drive/path-resolver.js';
 
@@ -50,7 +51,10 @@ export async function scanCommand(options) {
     }
 
     sessionId = createSession(driveId);
+    // Old keep/delete decisions refer to the previous snapshot; never let them carry over.
+    clearGroups();
     console.log(chalk.green(`Starting new scan session ${sessionId} for drive ${driveId}`));
+    console.log(chalk.dim('Previous duplicate analysis and review decisions cleared.'));
   }
 
   // Handle Ctrl+C gracefully
